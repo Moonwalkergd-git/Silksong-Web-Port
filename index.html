@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0709">
+<meta name="description" content="Hollow Knight: Silksong web port, wrapped with display settings, wake lock, and a play timer.">
+<meta property="og:title" content="Hollow Knight: Silksong — Web Port">
+<meta property="og:description" content="Play the Silksong web port in your browser, with fullscreen, display settings and more.">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%95%B7%3C/text%3E%3C/svg%3E">
+<title>Hollow Knight: Silksong — Web Port</title>
+<style>
+  :root {
+    --bg: #0a0709;
+    --ink: #efe6dc;
+    --dim: #9a8c8f;
+    --silk: #d8c9b4;
+    --blood: #c4313f;
+    --panel: rgba(18, 12, 15, 0.96);
+    --line: rgba(216, 201, 180, 0.22);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
+    font-family: Georgia, "Iowan Old Style", "Palatino Linotype", serif; }
+  button, a, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--silk); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  #game-frame { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
+  /* 16:9 letterbox mode */
+  body.fit169 #game-frame { inset: auto; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: min(100vw, 100vh * 16 / 9); height: min(100vh, 100vw * 9 / 16); }
+
+  /* Loading / error screen */
+  #splash { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 24px;
+    background: radial-gradient(ellipse at 50% 30%, #1a0e13 0%, var(--bg) 70%);
+    transition: opacity .7s ease, visibility .7s; }
+  #splash.done { opacity: 0; visibility: hidden; pointer-events: none; }
+  .splash-inner { width: min(440px, 100%); text-align: center; }
+  svg.thread { width: 100%; height: 120px; overflow: visible; margin-bottom: 20px; }
+  .thread path { fill: none; stroke: var(--silk); stroke-width: 1.4; stroke-linecap: round;
+    stroke-dasharray: 700; stroke-dashoffset: 700; animation: draw 2.6s ease-out forwards; }
+  .thread path.b { stroke: var(--blood); stroke-width: 1; animation-delay: .5s; opacity: .8; }
+  .thread circle { fill: var(--blood); opacity: 0; animation: pop .5s 2.2s forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes pop { to { opacity: 1; } }
+  h1 { font-size: clamp(26px, 6vw, 38px); font-weight: 400; letter-spacing: .04em; line-height: 1.15; }
+  .sub { color: var(--dim); font-style: italic; margin-top: 6px; }
+  #status { margin-top: 28px; color: var(--dim); font-size: 15px; min-height: 1.5em; }
+  .bar { margin: 14px auto 0; width: 200px; height: 2px; background: var(--line); overflow: hidden; }
+  .bar i { display: block; width: 40%; height: 100%; background: var(--silk); animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+  #splash.error .bar { display: none; }
+  #splash.error #status { color: var(--ink); }
+  .actions { display: none; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
+  #splash.error .actions { display: flex; }
+  .credit { margin-top: 34px; font-size: 13px; color: var(--dim); }
+  .credit a { color: var(--silk); text-underline-offset: 3px; }
+  .btn { display: inline-block; text-decoration: none; cursor: pointer; background: transparent; border: 1px solid var(--silk);
+    padding: 9px 16px; border-radius: 3px; font-size: 15px; transition: background .15s; }
+  .btn:hover { background: rgba(216, 201, 180, .14); }
+  .btn.primary { background: var(--silk); color: #1a1215; }
+  .btn.primary:hover { background: #fff3e2; }
+
+  /* Toolbar */
+  #dock { position: fixed; top: calc(8px + env(safe-area-inset-top, 0px)); right: 10px; z-index: 15; display: flex; gap: 4px;
+    padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+    opacity: 0; transform: translateY(-6px); pointer-events: none; transition: opacity .2s, transform .2s; }
+  #dock.show { opacity: 1; transform: none; pointer-events: auto; }
+  #dock button, #dock a { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 5px;
+    background: transparent; cursor: pointer; text-decoration: none; }
+  #dock button:hover, #dock a:hover, #dock button[aria-expanded="true"] { background: rgba(216, 201, 180, .16); }
+  #dock svg { width: 18px; height: 18px; stroke: var(--silk); fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  #edge { position: fixed; top: 0; right: 0; width: 160px; height: 56px; z-index: 14; }
+
+  /* Touch handle: a small visible tab, since touch has no hover */
+  #grip { display: none; position: fixed; top: calc(0px + env(safe-area-inset-top, 0px)); right: 14px; z-index: 14;
+    width: 44px; height: 18px; border: 0; border-radius: 0 0 8px 8px; background: rgba(18, 12, 15, .55); cursor: pointer; }
+  #grip::after { content: ""; display: block; width: 18px; height: 2px; margin: 0 auto; border-radius: 2px; background: var(--silk); opacity: .6; }
+  @media (pointer: coarse) { #grip { display: block; } #edge { width: 90px; } }
+
+  /* Settings panel */
+  #panel { position: fixed; top: calc(54px + env(safe-area-inset-top, 0px)); right: 10px; z-index: 16;
+    width: min(300px, calc(100vw - 20px)); max-height: calc(100vh - 70px); overflow-y: auto;
+    padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  #panel h2 { font-size: 17px; font-weight: 400; letter-spacing: .03em; margin-bottom: 12px; }
+  .row { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; }
+  .row .lbl { display: flex; justify-content: space-between; color: var(--dim); }
+  .row .lbl output { color: var(--ink); }
+  .row.check { display: flex; align-items: center; gap: 9px; color: var(--ink); cursor: pointer; }
+  .row.check input { accent-color: var(--silk); width: 16px; height: 16px; }
+  select { background: #1d1418; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; }
+  input[type=range] { width: 100%; accent-color: var(--silk); }
+  .meta { margin: 4px 0 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; color: var(--dim); }
+  .meta b { color: var(--ink); font-weight: 400; }
+  .panel-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .panel-actions .btn { padding: 6px 12px; font-size: 14px; }
+  .hint { margin-top: 12px; font-size: 12px; color: var(--dim); line-height: 1.45; }
+
+  #toast { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 17;
+    transform: translate(-50%, 12px); max-width: calc(100vw - 32px); padding: 9px 14px; border-radius: 6px;
+    border: 1px solid var(--line); background: var(--panel); color: var(--dim); font-size: 14px;
+    opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast b { color: var(--ink); font-weight: 400; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .thread path { animation: none; stroke-dashoffset: 0; }
+    .thread circle { animation: none; opacity: 1; }
+    .bar i { animation: none; width: 100%; }
+    #splash, #dock, #toast { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="splash" role="status" aria-live="polite">
+  <div class="splash-inner">
+    <svg class="thread" viewBox="0 0 440 120" aria-hidden="true">
+      <path d="M10 100 C90 10, 150 10, 220 60 S360 110, 430 20"/>
+      <path class="b" d="M10 60 C80 110, 160 100, 220 60 S350 10, 430 80"/>
+      <circle cx="220" cy="60" r="4"/>
+    </svg>
+    <h1>Hollow Knight: Silksong</h1>
+    <p class="sub">Web Port</p>
+    <p id="status">Spinning the thread…</p>
+    <div class="bar" aria-hidden="true"><i></i></div>
+    <div class="actions">
+      <button class="btn primary" id="retry" type="button">Try again</button>
+      <a class="btn" id="direct" href="https://d1qh2ou2210k6v.cloudfront.net/" target="_blank" rel="noopener noreferrer">Open in new tab</a>
+    </div>
+    <p class="credit">Project page: <a href="https://github.com/Moonwalkergd-git/Silksong-Web-Port" target="_blank" rel="noopener noreferrer">Moonwalkergd-git/Silksong-Web-Port</a></p>
+  </div>
+</div>
+
+<iframe id="game-frame"
+  src="https://d1qh2ou2210k6v.cloudfront.net/"
+  title="Hollow Knight: Silksong Web Port"
+  allow="fullscreen; gamepad; autoplay; clipboard-read; clipboard-write; keyboard-lock"
+  referrerpolicy="no-referrer"
+  allowfullscreen></iframe>
+
+<div id="edge" aria-hidden="true"></div>
+<button id="grip" type="button" aria-label="Show game controls"></button>
+
+<div id="dock" role="toolbar" aria-label="Game controls">
+  <button id="cfg" type="button" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="panel">
+    <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+  </button>
+  <button id="fs" type="button" title="Fullscreen" aria-label="Toggle fullscreen">
+    <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+  </button>
+  <button id="reload" type="button" title="Reload game" aria-label="Reload game">
+    <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5"/></svg>
+  </button>
+  <a id="gh" href="https://github.com/Moonwalkergd-git/Silksong-Web-Port" target="_blank" rel="noopener noreferrer" title="Project on GitHub" aria-label="Project on GitHub">
+    <svg viewBox="0 0 24 24"><path d="M9 19c-4 1.3-4-2-6-2.5m12 4.5v-3.2a2.8 2.8 0 0 0-.8-2.2c2.700-.3 5.500-1.300 5.500-6a4.600 4.600 0 0 0-1.300-3.200 4.300 4.300 0 0 0-.1-3.200s-1-.3-3.400 1.300a11.600 11.600 0 0 0-6 0C6.500 2.700 5.500 3 5.500 3a4.300 4.300 0 0 0-.1 3.200A4.600 4.600 0 0 0 4 9.500c0 4.600 2.800 5.700 5.500 6a2.800 2.800 0 0 0-.8 2.200V21"/></svg>
+  </a>
+  <a id="newtab" href="https://d1qh2ou2210k6v.cloudfront.net/" target="_blank" rel="noopener noreferrer" title="Open in its own tab (best for offline play and saves)" aria-label="Open in new tab">
+    <svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+  </a>
+</div>
+
+<section id="panel" role="dialog" aria-label="Settings" hidden>
+  <h2>Settings</h2>
+
+  <label class="row">Screen fit
+    <select id="fit">
+      <option value="fill">Fill the window</option>
+      <option value="169">16:9 with black bars</option>
+    </select>
+  </label>
+  <label class="row"><span class="lbl">Brightness <output id="o-b"></output></span>
+    <input type="range" id="bri" min="70" max="140" step="5"></label>
+  <label class="row"><span class="lbl">Contrast <output id="o-c"></output></span>
+    <input type="range" id="con" min="80" max="130" step="5"></label>
+  <label class="row"><span class="lbl">Color <output id="o-s"></output></span>
+    <input type="range" id="sat" min="50" max="150" step="5"></label>
+  <label class="row check"><input type="checkbox" id="wake"> Keep the screen awake</label>
+  <label class="row check"><input type="checkbox" id="warn"> Ask before closing this tab</label>
+
+  <p class="meta">Time played here: <b id="pt">0m</b> this session, <b id="ptt">0m</b> total</p>
+  <div class="panel-actions">
+    <button class="btn" id="reset" type="button">Reset</button>
+    <button class="btn primary" id="close" type="button">Done</button>
+  </div>
+  <p class="hint">Display settings are applied by this page and don't change the game's own options. Alt+M shows the toolbar and Alt+S opens settings when the page itself has focus.</p>
+</section>
+
+<div id="toast" role="note"></div>
+
+<script>
+(function () {
+  var URL_ = "https://d1qh2ou2210k6v.cloudfront.net/";
+  var $ = function (id) { return document.getElementById(id); };
+  var frame = $("game-frame"), splash = $("splash"), status = $("status"),
+      dock = $("dock"), edge = $("edge"), toast = $("toast"), panel = $("panel"), cfg = $("cfg");
+  var loaded = false, timer = null, dockTimer = null, toastTimer = null, wakeLock = null;
+
+  /* ---------- Settings (persisted, storage-safe) ---------- */
+  var KEY = "silksong-web-port:v1";
+  var DEFAULTS = { fit: "fill", bri: 100, con: 100, sat: 100, wake: true, warn: true, total: 0 };
+  var S = {};
+  function load() {
+    var saved = {};
+    try { saved = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) {}
+    for (var k in DEFAULTS) S[k] = (saved[k] === undefined) ? DEFAULTS[k] : saved[k];
+  }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) {} }
+
+  function applyDisplay() {
+    document.body.classList.toggle("fit169", S.fit === "169");
+    var plain = S.bri === 100 && S.con === 100 && S.sat === 100;
+    frame.style.filter = plain ? "" :
+      "brightness(" + S.bri + "%) contrast(" + S.con + "%) saturate(" + S.sat + "%)";
+    $("o-b").textContent = S.bri + "%";
+    $("o-c").textContent = S.con + "%";
+    $("o-s").textContent = S.sat + "%";
+  }
+
+  function syncControls() {
+    $("fit").value = S.fit; $("bri").value = S.bri; $("con").value = S.con; $("sat").value = S.sat;
+    $("wake").checked = !!S.wake; $("warn").checked = !!S.warn;
+    applyDisplay(); updateWake(); updateTime();
+  }
+
+  $("fit").addEventListener("change", function (e) { S.fit = e.target.value; applyDisplay(); save(); });
+  [["bri", "bri"], ["con", "con"], ["sat", "sat"]].forEach(function (p) {
+    $(p[0]).addEventListener("input", function (e) { S[p[1]] = +e.target.value; applyDisplay(); save(); });
+  });
+  $("wake").addEventListener("change", function (e) { S.wake = e.target.checked; save(); updateWake(); });
+  $("warn").addEventListener("change", function (e) { S.warn = e.target.checked; save(); });
+  $("reset").addEventListener("click", function () {
+    var total = S.total;
+    S = {}; for (var k in DEFAULTS) S[k] = DEFAULTS[k];
+    S.total = total; save(); syncControls(); notify("Display settings reset.");
+  });
+
+  /* ---------- Helpers ---------- */
+  function focusGame() { try { frame.focus(); } catch (_) {} }
+  function say(msg) { status.textContent = msg; }
+  function fail(msg) { splash.classList.remove("done"); splash.classList.add("error"); say(msg); }
+  function notify(html, ms) {
+    toast.innerHTML = html;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, ms || 6000);
+  }
+
+  /* ---------- Loading ---------- */
+  function start() {
+    loaded = false;
+    clearTimeout(timer);
+    splash.classList.remove("error", "done");
+    if (!navigator.onLine) { fail("You appear to be offline. Reconnect, or open the game in its own tab if you saved it for offline play."); return; }
+    say("Spinning the thread…");
+    timer = setTimeout(function () {
+      if (!loaded) fail("The game is taking longer than expected to load.");
+    }, 20000);
+    frame.src = URL_;
+  }
+
+  frame.addEventListener("load", function () {
+    loaded = true;
+    clearTimeout(timer);
+    setTimeout(function () { splash.classList.add("done"); focusGame(); }, 600);
+    if (location.protocol === "file:") {
+      notify("Running from a local file. For full <b>offline play</b> and shared saves, use <b>Open in new tab</b> (top right).", 9000);
+    }
+  });
+
+  /* ---------- Toolbar ---------- */
+  function panelOpen() { return !panel.hidden; }
+  function showDock() {
+    dock.classList.add("show");
+    clearTimeout(dockTimer);
+    if (!panelOpen()) dockTimer = setTimeout(function () { dock.classList.remove("show"); }, 2800);
+  }
+  edge.addEventListener("mouseenter", showDock);
+  $("grip").addEventListener("click", showDock);
+  dock.addEventListener("mouseenter", function () { clearTimeout(dockTimer); });
+  dock.addEventListener("mouseleave", showDock);
+  dock.addEventListener("focusin", function () { dock.classList.add("show"); clearTimeout(dockTimer); });
+  dock.addEventListener("focusout", function () {
+    if (!panelOpen()) dockTimer = setTimeout(function () { dock.classList.remove("show"); }, 1200);
+  });
+
+  function setPanel(open) {
+    panel.hidden = !open;
+    cfg.setAttribute("aria-expanded", String(open));
+    if (open) { dock.classList.add("show"); clearTimeout(dockTimer); updateTime(); $("fit").focus(); }
+    else { showDock(); cfg.focus(); }
+  }
+  cfg.addEventListener("click", function () { setPanel(!panelOpen()); });
+  $("close").addEventListener("click", function () { setPanel(false); setTimeout(focusGame, 100); });
+
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && panelOpen()) { setPanel(false); return; }
+    if (!e.altKey) return;
+    var k = e.key.toLowerCase();
+    if (k === "m") showDock();
+    else if (k === "s") { e.preventDefault(); setPanel(!panelOpen()); }
+    else if (k === "f") { e.preventDefault(); toggleFullscreen(); }
+  });
+
+  /* ---------- Fullscreen ---------- */
+  function toggleFullscreen() {
+    var d = document, root = d.documentElement;
+    if (d.fullscreenElement || d.webkitFullscreenElement) {
+      (d.exitFullscreen || d.webkitExitFullscreen).call(d);
+    } else if (root.requestFullscreen) {
+      root.requestFullscreen().then(function () {
+        // Hold Esc to leave fullscreen, so a quick Esc press still reaches the game
+        if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(["Escape"]).catch(function () {});
+      }).catch(function () {});
+    } else if (root.webkitRequestFullscreen) {
+      root.webkitRequestFullscreen();
+    } else {
+      notify("Fullscreen isn't supported in this browser. Try <b>Open in new tab</b>.");
+    }
+    setTimeout(focusGame, 150);
+  }
+  $("fs").addEventListener("click", toggleFullscreen);
+  $("reload").addEventListener("click", function () {
+    if (S.warn && !confirm("Reload the game? Unsaved progress may be lost.")) return;
+    start();
+  });
+  $("retry").addEventListener("click", start);
+
+  /* ---------- Keep screen awake ---------- */
+  function updateWake() {
+    if (!("wakeLock" in navigator)) return;
+    if (S.wake && !document.hidden) {
+      if (!wakeLock) {
+        navigator.wakeLock.request("screen").then(function (l) {
+          wakeLock = l;
+          l.addEventListener("release", function () { wakeLock = null; });
+        }).catch(function () {});
+      }
+    } else if (wakeLock) {
+      wakeLock.release().catch(function () {}); wakeLock = null;
+    }
+  }
+  document.addEventListener("visibilitychange", updateWake);
+
+  /* ---------- Play time ---------- */
+  var session = 0;
+  function fmt(s) {
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+    return h ? h + "h " + m + "m" : m + "m";
+  }
+  function updateTime() { $("pt").textContent = fmt(session); $("ptt").textContent = fmt(S.total); }
+  setInterval(function () {
+    if (!loaded || document.hidden) return;
+    session++; S.total++;
+    if (session % 15 === 0) save();
+    if (panelOpen()) updateTime();
+  }, 1000);
+
+  /* ---------- Safety nets ---------- */
+  window.addEventListener("beforeunload", function (e) {
+    save();
+    if (S.warn && loaded) { e.preventDefault(); e.returnValue = ""; }
+  });
+  window.addEventListener("focus", focusGame);
+  window.addEventListener("online", function () { if (!loaded) start(); });
+  window.addEventListener("offline", function () { if (!loaded) fail("You appear to be offline. Reconnect to load the game."); });
+
+  load();
+  syncControls();
+  start();
+  setTimeout(function () { if (loaded) showDock(); }, 3800);
+})();
+</script>
+</body>
+</html>
